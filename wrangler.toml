@@ -1,0 +1,12 @@
+# LOCAL development only. Do not deploy: no account_id, no routes on purpose.
+name = "cf-do-inversify-demo"
+main = "src/index.ts"
+compatibility_date = "2025-08-01"
+
+[[durable_objects.bindings]]
+name = "COUNTER_DO"
+class_name = "CounterDO"
+
+[[migrations]]
+tag = "v1"
+new_classes = ["CounterDO"]

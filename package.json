@@ -1,0 +1,22 @@
+{
+  "name": "cf-do-inversify-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Demo: Cloudflare Worker + Durable Object structured with InversifyJS IoC for testable business logic",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "dev": "wrangler dev --local"
+  },
+  "dependencies": {
+    "inversify": "^6.2.2",
+    "reflect-metadata": "^0.2.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250801.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}
