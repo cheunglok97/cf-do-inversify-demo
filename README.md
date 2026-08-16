@@ -4,19 +4,25 @@ This repo demonstrates how to structure a Cloudflare Worker + Durable Object cod
 [InversifyJS](https://inversify.io/) so that **all business logic lives in injectable services**
 and is unit-testable with plain mocks — no Cloudflare runtime, no real Durable Object storage.
 
-The domain is deliberately tiny (a counter with get / increment / reset) so the architecture is
-the star, not the feature set.
+Two cases build on the same pattern:
+
+- **Case 1 — Counter**: one DO, one service. The minimal shape of the pattern.
+- **Case 2 — Users & Orders**: two DOs (`UserDO`, `OrderDO`), each with its own domain
+  service, both reusing **one shared `AuthService` binding**. Shows how the pattern scales to
+  multiple DOs sharing cross-cutting services.
+
+The domains are deliberately tiny so the architecture is the star, not the feature set.
 
 ## Quick start
 
 ```sh
 npm install
-npm test          # vitest, 12 unit tests, fully offline
+npm test          # vitest, 41 unit tests, fully offline
 npm run typecheck # tsc --noEmit
 npm run dev       # optional: wrangler dev --local (local only; never deploy this repo)
 ```
 
-## Request flow
+## Request flow (Case 1: counter)
 
 ```
                  ┌────────────────────────────────────────────────────────┐
@@ -46,21 +52,113 @@ npm run dev       # optional: wrangler dev --local (local only; never deploy thi
                  └────────────────────────────────────────────────────────┘
 ```
 
+## Case 2: multiple DOs sharing services
+
+Case 2 adds two more Durable Objects that follow the exact same discipline, plus one
+cross-cutting service they both reuse:
+
+```
+                          ┌─────────────────────────┐
+   /users/*   ──────────► │         UserDO          │──► UserService ───┐
+                          │  auth → parse → delegate│        │          │
+                          └───────────┬─────────────┘        │          │
+                                      │                      ▼          ▼
+                                      ▼               IStorageService  ILogger
+                          ┌─────────────────────────┐        ▲          ▲
+   /orders/*  ──────────► │         OrderDO         │        │          │
+                          │  auth → parse → delegate│──► OrderService ──┘
+                          └───────────┬─────────────┘
+                                      │
+                                      ▼
+                          ┌─────────────────────────┐
+                          │      IAuthService       │   ONE binding, declared once in
+                          │ (StaticTokenAuthService)│   bindSharedAuthService(), reused
+                          └─────────────────────────┘   by BOTH composition roots
+```
+
+Every `UserDO`/`OrderDO` route runs `auth.authenticate(...)` **before** any domain call, so a
+rejected token never reaches `UserService`/`OrderService`. The handlers stay thin: the only
+extra responsibility over Case 1 is a shared error-mapping table
+(`UnauthorizedError` → 401, `NotFoundError` → 404, `RangeError` → 400, see `src/errors.ts`).
+
+### The shared-binding showcase
+
+Each DO builds its own container, but the auth binding is declared exactly once:
+
+```ts
+export function bindSharedAuthService(container: Container): void {
+  container.bind<IAuthService>(TYPES.AuthService).to(StaticTokenAuthService);
+}
+
+export function createUserContainer(storage: DurableObjectStorage): Container {
+  // ...infrastructure...
+  bindSharedAuthService(container);          // ← same call
+  container.bind<IUserService>(TYPES.UserService).to(UserService);
+  return container;
+}
+
+export function createOrderContainer(storage: DurableObjectStorage): Container {
+  // ...infrastructure...
+  bindSharedAuthService(container);          // ← same call
+  container.bind<IOrderService>(TYPES.OrderService).to(OrderService);
+  return container;
+}
+```
+
+Swap `StaticTokenAuthService` for a real implementation (JWT, HMAC, upstream call) in that one
+function and both DOs pick it up. `test/shared-auth.test.ts` proves the flip side: bind a mock
+to `TYPES.AuthService` once and both `UserDO` and `OrderDO` see it — each returns 401 from the
+same denying mock without either domain service being touched.
+
+(Note on scope: each Durable Object instance is an isolated runtime, so what is shared is the
+*binding definition*, not a live singleton across DOs — exactly what you want, since DOs cannot
+share memory anyway.)
+
+### Case 2 routes
+
+All routes require `Authorization: Bearer <token>`; the demo tokens are `demo-user-token` and
+`demo-admin-token` (static map in `auth.service.ts`).
+
+| Route                | DO        | Delegates to                                       |
+| -------------------- | --------- | -------------------------------------------------- |
+| `POST /users`        | `UserDO`  | `UserService.createProfile(name, email)`           |
+| `GET /users/:id`     | `UserDO`  | `UserService.getProfile(id)`                       |
+| `PUT /users/:id`     | `UserDO`  | `UserService.updateProfile(id, patch)`             |
+| `POST /orders`       | `OrderDO` | `OrderService.createOrder(principal.subject, items)` |
+| `GET /orders`        | `OrderDO` | `OrderService.listOrders()`                        |
+| `GET /orders/:id`    | `OrderDO` | `OrderService.getOrder(id)`                        |
+
+The Worker entry (`src/index.ts`) routes by path prefix: `/users/*` → `UserDO`,
+`/orders/*` → `OrderDO`, everything else → `CounterDO` (Case 1 unchanged).
+
 ## Directory layout
 
 ```
 src/
-  index.ts                     Worker entry: routes requests to the DO stub
-  counter-do.ts                Durable Object class — thin HTTP handlers only
-  container.ts                 Composition root: builds the Inversify container
+  index.ts                     Worker entry: prefix-routes to CounterDO / UserDO / OrderDO
+  env.ts                       Worker bindings (Env) shared by entry + DOs
+  errors.ts                    Domain errors (UnauthorizedError, NotFoundError)
+  counter-do.ts                Case 1 Durable Object — thin HTTP handlers only
+  user-do.ts                   Case 2 Durable Object — auth check, then delegate
+  order-do.ts                  Case 2 Durable Object — auth check, then delegate
+  container.ts                 Composition roots (one factory per DO) + shared auth binding
   types.ts                     Injection tokens (Symbols)
   services/
     counter.service.ts         ICounterService + CounterService (business logic)
+    auth.service.ts            IAuthService + StaticTokenAuthService (SHARED by both Case 2 DOs)
+    user.service.ts            IUserService + UserService
+    order.service.ts           IOrderService + OrderService
     storage.service.ts         IStorageService + DurableObjectStorageService
     logger.service.ts          ILogger + ConsoleLogger
 test/
   counter.service.test.ts      Service tested with mocked storage + logger
   counter-do.test.ts           DO handlers tested with the whole service mocked
+  auth.service.test.ts         Auth service tested with mocked logger
+  user.service.test.ts         User service tested with mocked storage + logger
+  order.service.test.ts        Order service tested with mocked storage + logger
+  user-do.test.ts              UserDO handlers with auth + service mocked (incl. 401 path)
+  order-do.test.ts             OrderDO handlers with auth + service mocked (incl. 401 path)
+  shared-auth.test.ts          One mock auth binding substituted → BOTH DOs see it
 ```
 
 ## The three rules this codebase follows

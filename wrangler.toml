@@ -7,6 +7,18 @@ compatibility_date = "2025-08-01"
 name = "COUNTER_DO"
 class_name = "CounterDO"
 
+[[durable_objects.bindings]]
+name = "USER_DO"
+class_name = "UserDO"
+
+[[durable_objects.bindings]]
+name = "ORDER_DO"
+class_name = "OrderDO"
+
 [[migrations]]
 tag = "v1"
 new_classes = ["CounterDO"]
+
+[[migrations]]
+tag = "v2"
+new_classes = ["UserDO", "OrderDO"]

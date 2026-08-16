@@ -3,9 +3,8 @@ import { createContainer } from './container';
 import { TYPES } from './types';
 import type { ICounterService } from './services/counter.service';
 
-export interface Env {
-  COUNTER_DO: DurableObjectNamespace;
-}
+export type { Env } from './env';
+import type { Env } from './env';
 
 /**
  * Durable Object class. Every route branch is a THIN handler:

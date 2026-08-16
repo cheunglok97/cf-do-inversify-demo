@@ -8,4 +8,7 @@ export const TYPES = {
   StorageService: Symbol.for('IStorageService'),
   Logger: Symbol.for('ILogger'),
   CounterService: Symbol.for('ICounterService'),
+  AuthService: Symbol.for('IAuthService'),
+  UserService: Symbol.for('IUserService'),
+  OrderService: Symbol.for('IOrderService'),
 } as const;
